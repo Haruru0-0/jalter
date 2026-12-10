@@ -4,19 +4,19 @@
     "type": "split",
     "children": [
       {
-        "id": "fcc2951a052cd596",
+        "id": "6bbfbc6161e7996f",
         "type": "tabs",
         "children": [
           {
-            "id": "5fea0404e59d0f99",
+            "id": "fdf0db1024d4c472",
             "type": "leaf",
             "state": {
               "type": "pdf",
               "state": {
-                "file": "file:C:/Users/ahmad/Desktop/cv-ahmad-kanaan-original.pdf"
+                "file": "file:C:/Users/ahmad/Documents/Github/career-ops/output/cv-ahmad-kanaan-fullstack-ai-2026-12-04.pdf"
               },
               "icon": "lucide-file-text",
-              "title": "cv-ahmad-kanaan-original"
+              "title": "cv-ahmad-kanaan-fullstack-ai-2026-12-04"
             }
           }
         ]
@@ -81,7 +81,8 @@
       }
     ],
     "direction": "horizontal",
-    "width": 300
+    "width": 300,
+    "collapsed": true
   },
   "right": {
     "id": "e9014a03c6f54224",
@@ -97,6 +98,7 @@
             "state": {
               "type": "backlink",
               "state": {
+                "file": "file:C:/Users/ahmad/Desktop/structure de donne/tp/tp1.pdf",
                 "collapseAll": false,
                 "extraContext": false,
                 "sortOrder": "alphabetical",
@@ -183,6 +185,21 @@
       "bases:Create new base": false
     }
   },
-  "active": "5fea0404e59d0f99",
-  "lastOpenFiles": []
+  "active": "fdf0db1024d4c472",
+  "lastOpenFiles": [
+    "file:C:/Users/ahmad/Desktop/structure de donne/sequence 3.pdf",
+    "file:C:/Users/ahmad/Desktop/structure de donne/Séquence 2.pdf",
+    "file:C:/Users/ahmad/Desktop/structure de donne/Séquence 1.pdf",
+    "file:C:/Users/ahmad/Desktop/base de donne/base de donne/I1FA_BDD-C1-Conception-2026-27.pdf",
+    "file:C:/Users/ahmad/Desktop/AI Startup Plan — WhatsApp AI Assistants.pdf",
+    "file:C:/Users/ahmad/Desktop/base de donne/base de donne/_I1FA-BDD_Plan.pdf",
+    "file:C:/Users/ahmad/Documents/Github/career-ops/output/cv-ahmad-kanaan-original-2026-11-16.pdf",
+    "file:C:/Users/ahmad/Desktop/fondev/previousexams/EI 2025 - partie 1.pdf",
+    "file:C:/Users/ahmad/Desktop/fondev/previousexams/EI - Fondadev 2024.pdf",
+    "architecture.md",
+    "decisions.md",
+    "features-built.md",
+    "file:C:/Users/ahmad/Desktop/fondev/Cours-1-Git-Débutants.pdf",
+    "file:C:/Users/ahmad/Desktop/MATH375_Textbook_parts/MATH375_part01_pages_001-100.pdf"
+  ]
 }
