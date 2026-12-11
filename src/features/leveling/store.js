@@ -1,0 +1,85 @@
+// All SQL of the leveling feature's member table.
+const COOLDOWN_COLUMNS = new Set(['last_text_at', 'last_reaction_at', 'last_voice_at']);
+
+/**
+ * Adds `delta` XP (clamped at 0) atomically and returns the exact `before`/`after` of this call.
+ * The row is ensured first; the UPDATE then locks it through the FROM subquery, so concurrent
+ * calls serialise and each sees the value the previous one left.
+ */
+export async function addXp(db, guildId, userId, delta) {
+  await db.query(
+    `INSERT INTO leveling_members (guild_id, user_id) VALUES ($1, $2) ON CONFLICT DO NOTHING`,
+    [guildId, userId],
+  );
+  const { rows } = await db.query(
+    `UPDATE leveling_members m
+        SET xp = GREATEST(0, o.xp + $3::bigint)
+       FROM (SELECT guild_id, user_id, xp FROM leveling_members
+              WHERE guild_id = $1 AND user_id = $2 FOR UPDATE) o
+      WHERE m.guild_id = o.guild_id AND m.user_id = o.user_id
+      RETURNING o.xp AS before, m.xp AS after`,
+    [guildId, userId, delta],
+  );
+  return { before: Number(rows[0].before), after: Number(rows[0].after) };
+}
+
+export async function setXp(db, guildId, userId, xp) {
+  await db.query(
+    `INSERT INTO leveling_members (guild_id, user_id, xp) VALUES ($1, $2, GREATEST(0, $3::bigint))
+     ON CONFLICT (guild_id, user_id) DO UPDATE SET xp = EXCLUDED.xp`,
+    [guildId, userId, xp],
+  );
+}
+
+/** `{ xp, rank }` (rank = 1 + members with more XP) or null when the user has no row. */
+export async function getMember(db, guildId, userId) {
+  const { rows } = await db.query(
+    `SELECT xp, 1 + (SELECT COUNT(*) FROM leveling_members o
+                      WHERE o.guild_id = m.guild_id AND o.xp > m.xp) AS rank
+       FROM leveling_members m WHERE guild_id = $1 AND user_id = $2`,
+    [guildId, userId],
+  );
+  return rows[0] ? { xp: Number(rows[0].xp), rank: Number(rows[0].rank) } : null;
+}
+
+export async function topMembers(db, guildId, limit, offset = 0) {
+  const { rows } = await db.query(
+    `SELECT user_id, xp FROM leveling_members WHERE guild_id = $1
+      ORDER BY xp DESC, user_id LIMIT $2 OFFSET $3`,
+    [guildId, limit, offset],
+  );
+  return rows.map((r) => ({ userId: r.user_id, xp: Number(r.xp) }));
+}
+
+export async function countMembers(db, guildId) {
+  const { rows } = await db.query(
+    'SELECT COUNT(*) AS n FROM leveling_members WHERE guild_id = $1',
+    [guildId],
+  );
+  return Number(rows[0].n);
+}
+
+export async function resetMember(db, guildId, userId) {
+  await db.query('DELETE FROM leveling_members WHERE guild_id = $1 AND user_id = $2', [guildId, userId]);
+}
+
+export async function resetGuild(db, guildId) {
+  await db.query('DELETE FROM leveling_members WHERE guild_id = $1', [guildId]);
+}
+
+/**
+ * True only if `column` is null or at least `seconds` old, and then stamps it with `now`.
+ * One atomic upsert; no row returned (cooldown still running) means false.
+ */
+export async function claimCooldown(db, guildId, userId, column, seconds, now = new Date()) {
+  if (!COOLDOWN_COLUMNS.has(column)) throw new Error(`unknown cooldown column: ${column}`);
+  const { rowCount } = await db.query(
+    `INSERT INTO leveling_members (guild_id, user_id, ${column}) VALUES ($1, $2, $3::timestamptz)
+     ON CONFLICT (guild_id, user_id) DO UPDATE SET ${column} = EXCLUDED.${column}
+       WHERE leveling_members.${column} IS NULL
+          OR leveling_members.${column} <= $3::timestamptz - make_interval(secs => $4::double precision)
+     RETURNING 1`,
+    [guildId, userId, now, seconds],
+  );
+  return rowCount > 0;
+}
