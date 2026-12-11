@@ -18,8 +18,21 @@
               "icon": "lucide-file-text",
               "title": "cv-ahmad-kanaan-fullstack-ai-2026-12-04"
             }
+          },
+          {
+            "id": "c9d9060f7e1f1d27",
+            "type": "leaf",
+            "state": {
+              "type": "pdf",
+              "state": {
+                "file": "file:C:/Users/ahmad/Desktop/cv-ahmad-kanaan-original.pdf"
+              },
+              "icon": "lucide-file-text",
+              "title": "cv-ahmad-kanaan-original"
+            }
           }
-        ]
+        ],
+        "currentTab": 1
       }
     ],
     "direction": "vertical"
@@ -185,7 +198,7 @@
       "bases:Create new base": false
     }
   },
-  "active": "fdf0db1024d4c472",
+  "active": "c9d9060f7e1f1d27",
   "lastOpenFiles": [
     "file:C:/Users/ahmad/Desktop/structure de donne/sequence 3.pdf",
     "file:C:/Users/ahmad/Desktop/structure de donne/Séquence 2.pdf",
