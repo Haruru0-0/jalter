@@ -14,5 +14,6 @@ import * as verification from './features/verification/index.js';
 import * as antiraid from './features/antiraid/index.js';
 import * as reactionroles from './features/reactionroles/index.js';
 import * as autoresponder from './features/autoresponder/index.js';
+import * as leveling from './features/leveling/index.js';
 
-export const modules = [panel, help, language, media, embeds, post, greet, autorole, logging, info, moderation, automod, verification, antiraid, reactionroles, autoresponder];
+export const modules = [panel, help, language, media, embeds, post, greet, autorole, logging, info, moderation, automod, verification, antiraid, reactionroles, autoresponder, leveling];

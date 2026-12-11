@@ -26,6 +26,8 @@
   "feature.stickyroles": "Rôles persistants",
   "feature.autoresponder": "Réponse automatique",
   "feature.reactionroles": "Rôles par réaction",
+  "feature.leveling": "Niveaux",
+  "leveling.status": "Niveaux : {value}",
   "reactionroles.log.danger": "Attribution de rôle par réaction refusée sur le message {message} : le bot ne peut plus donner {role}",
   "reactionroles.created": "Message de rôles publié : {id}.",
   "reactionroles.adopted": "Le message {id} est maintenant un message de rôles.",

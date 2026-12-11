@@ -26,6 +26,8 @@
   "feature.stickyroles": "الرتب الثابتة",
   "feature.autoresponder": "الرد التلقائي",
   "feature.reactionroles": "رتب التفاعل",
+  "feature.leveling": "المستويات",
+  "leveling.status": "المستويات: {value}",
   "reactionroles.log.danger": "رُفض منح رتبة تفاعل على الرسالة {message}: البوت لم يعد قادرًا على إعطاء {role}",
   "reactionroles.created": "تم نشر رسالة الأدوار: {id}.",
   "reactionroles.adopted": "أصبحت الرسالة {id} رسالة أدوار.",
