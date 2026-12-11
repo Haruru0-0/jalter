@@ -1,5 +1,5 @@
 import { createLevelingCommand } from './commands.js';
 
 export const commands = [createLevelingCommand()];
-export const events = [];
+export { events } from './events.js';
 export const housekeeping = [];
