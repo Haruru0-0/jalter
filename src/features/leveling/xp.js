@@ -3,19 +3,24 @@ import { readConfig } from './config.js';
 import { levelFromXp } from './curve.js';
 import { addXp, claimCooldown } from './store.js';
 
+// 55 s (not 60) so a ~60 s voice tick with jitter is never skipped.
+const VOICE_COOLDOWN_SEC = 55;
 const COLUMN = { text: 'last_text_at', reaction: 'last_reaction_at', voice: 'last_voice_at' };
 
 /**
  * Returns `{ before, after, levelBefore, levelAfter }`, or null when skipped (cooldown).
- * `ctx.rand` (default Math.random) and `ctx.now` make the roll and the clock testable.
+ * `ctx.rand` (default Math.random) makes the roll testable. `ctx.now` may return a Date or
+ * epoch milliseconds (so `Date.now` works); it is normalised once below.
  */
 export async function awardXp(ctx, { guild, member, userId, channelId, source, amount }) {
   const column = COLUMN[source];
   if (!column) throw new Error(`unknown XP source: ${source}`);
   const id = userId ?? member?.id;
+  if (!id) return null;
   const cfg = await readConfig(ctx.db, guild.id);
-  const cooldown = source === 'text' ? cfg.cooldownSec : source === 'reaction' ? cfg.reactionCooldownSec : 0;
-  if (!(await claimCooldown(ctx.db, guild.id, id, column, cooldown, ctx.now?.() ?? new Date()))) return null;
+  const at = new Date(ctx.now?.() ?? Date.now());
+  const cooldown = source === 'text' ? cfg.cooldownSec : source === 'reaction' ? cfg.reactionCooldownSec : VOICE_COOLDOWN_SEC;
+  if (!(await claimCooldown(ctx.db, guild.id, id, column, cooldown, at))) return null;
 
   let gain = amount;
   if (gain === undefined) {

@@ -6,28 +6,33 @@ const COOLDOWN_COLUMNS = new Set(['last_text_at', 'last_reaction_at', 'last_voic
  * The row is ensured first; the UPDATE then locks it through the FROM subquery, so concurrent
  * calls serialise and each sees the value the previous one left.
  */
-export async function addXp(db, guildId, userId, delta) {
-  await db.query(
-    `INSERT INTO leveling_members (guild_id, user_id) VALUES ($1, $2) ON CONFLICT DO NOTHING`,
-    [guildId, userId],
-  );
-  const { rows } = await db.query(
-    `UPDATE leveling_members m
-        SET xp = GREATEST(0, o.xp + $3::bigint)
-       FROM (SELECT guild_id, user_id, xp FROM leveling_members
-              WHERE guild_id = $1 AND user_id = $2 FOR UPDATE) o
-      WHERE m.guild_id = o.guild_id AND m.user_id = o.user_id
-      RETURNING o.xp AS before, m.xp AS after`,
-    [guildId, userId, delta],
-  );
-  return { before: Number(rows[0].before), after: Number(rows[0].after) };
+export async function addXp(db, guildId, userId, rawDelta) {
+  const delta = Math.round(rawDelta);
+  // A concurrent reset can delete the row between the two statements: retry once, then give up.
+  for (let attempt = 0; attempt < 2; attempt++) {
+    await db.query(
+      `INSERT INTO leveling_members (guild_id, user_id) VALUES ($1, $2) ON CONFLICT DO NOTHING`,
+      [guildId, userId],
+    );
+    const { rows } = await db.query(
+      `UPDATE leveling_members m
+          SET xp = GREATEST(0, o.xp + $3::bigint)
+         FROM (SELECT guild_id, user_id, xp FROM leveling_members
+                WHERE guild_id = $1 AND user_id = $2 FOR UPDATE) o
+        WHERE m.guild_id = o.guild_id AND m.user_id = o.user_id
+        RETURNING o.xp AS before, m.xp AS after`,
+      [guildId, userId, delta],
+    );
+    if (rows[0]) return { before: Number(rows[0].before), after: Number(rows[0].after) };
+  }
+  return { before: 0, after: 0 };
 }
 
 export async function setXp(db, guildId, userId, xp) {
   await db.query(
     `INSERT INTO leveling_members (guild_id, user_id, xp) VALUES ($1, $2, GREATEST(0, $3::bigint))
      ON CONFLICT (guild_id, user_id) DO UPDATE SET xp = EXCLUDED.xp`,
-    [guildId, userId, xp],
+    [guildId, userId, Math.round(xp)],
   );
 }
 

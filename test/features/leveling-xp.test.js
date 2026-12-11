@@ -93,3 +93,43 @@ test('awardXp uses an explicit amount and the injected rand', async () => {
   const v = await awardXp({ db }, { guild: { id: G }, userId: 'u1', source: 'voice', amount: 7 });
   assert.equal(v.after, 17);
 });
+
+test('voice cooldown is 55 s', async () => {
+  const t0 = Date.UTC(2026, 0, 1);
+  let now = t0;
+  const ctx = { db, now: () => new Date(now) };
+  const a = { guild: { id: G }, userId: 'u1', source: 'voice', amount: 10 };
+  assert.equal((await awardXp(ctx, a)).after, 10);
+  now = t0 + 30_000;
+  assert.equal(await awardXp(ctx, a), null);
+  now = t0 + 61_000;
+  assert.equal((await awardXp(ctx, a)).after, 20);
+});
+
+test('ctx.now may return epoch milliseconds', async () => {
+  const t0 = Date.UTC(2026, 0, 1);
+  let now = t0;
+  const ctx = { db, now: () => now };
+  const a = { guild: { id: G }, userId: 'u1', source: 'text', amount: 5 };
+  assert.equal((await awardXp(ctx, a)).after, 5);
+  now = t0 + 10_000;
+  assert.equal(await awardXp(ctx, a), null);
+  now = t0 + 61_000;
+  assert.equal((await awardXp(ctx, a)).after, 10);
+});
+
+test('addXp and setXp round fractional values', async () => {
+  assert.deepEqual(await addXp(db, G, 'u1', 4.6), { before: 0, after: 5 });
+  await setXp(db, G, 'u1', 7.4);
+  assert.equal((await getMember(db, G, 'u1')).xp, 7);
+});
+
+test('addXp returns zeros when the row vanishes mid-call', async () => {
+  const fake = { query: async (sql) => (/^\s*UPDATE/.test(sql) ? { rows: [] } : { rows: [] }) };
+  assert.deepEqual(await addXp(fake, G, 'u1', 5), { before: 0, after: 0 });
+});
+
+test('awardXp without a user id returns null', async () => {
+  assert.equal(await awardXp({ db }, { guild: { id: G }, source: 'text', amount: 5 }), null);
+  assert.equal(await awardXp({ db }, { guild: { id: G }, member: {}, source: 'text', amount: 5 }), null);
+});
