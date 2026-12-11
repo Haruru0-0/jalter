@@ -1,10 +1,11 @@
-import { SlashCommandBuilder } from 'discord.js';
+import { SlashCommandBuilder, EmbedBuilder } from 'discord.js';
 import { guard } from '../../core/guard.js';
 import { handleToggle, toggleSubcommands } from '../../core/toggle.js';
 import { ephemeral } from '../../core/replies.js';
 import { getFeature, setFeature } from '../../db/settings.js';
 import { t } from '../../i18n/index.js';
-import { CURVES } from './curve.js';
+import { CURVES, progress } from './curve.js';
+import { getMember, topMembers, countMembers } from './store.js';
 import { readConfig, checkConfig, RANGES } from './config.js';
 
 // The option that carries each setting, and the config key it is saved under.
@@ -91,6 +92,76 @@ export function createLevelingCommand() {
       if (sub === 'enable' || sub === 'disable') return handleToggle(interaction, ctx, 'leveling');
       if (sub === 'config') return executeConfig(interaction, ctx);
       if (sub === 'status') return executeStatus(interaction, ctx);
+    },
+  };
+}
+
+const PAGE_SIZE = 10;
+const NO_PINGS = { parse: [] };
+
+export function rankEmbed(lang, { user, level, into, needed, xp, rank }) {
+  const field = (key, value) => ({ name: t(lang, `leveling.rank.${key}`), value: String(value), inline: true });
+  return new EmbedBuilder()
+    .setTitle(user.username)
+    .setThumbnail(user.displayAvatarURL())
+    .addFields(
+      field('level', level),
+      field('rank', rank ? `#${rank}` : '-'),
+      field('xp', xp),
+      field('progress', `${into} / ${needed}`),
+    );
+}
+
+/** `rows`: [{ userId, xp, position, level }] of one page. Mentions sit in an embed, so nobody is pinged. */
+export function leaderboardEmbed(lang, rows, page, pages) {
+  const description = rows
+    .map((r) => t(lang, 'leveling.board.line', { position: r.position, user: `<@${r.userId}>`, level: r.level, xp: r.xp }))
+    .join('\n');
+  return new EmbedBuilder()
+    .setTitle(t(lang, 'leveling.board.title'))
+    .setDescription(description)
+    .setFooter({ text: t(lang, 'leveling.board.footer', { page, pages }) });
+}
+
+export function createRankCommand() {
+  return {
+    data: new SlashCommandBuilder().setName('rank').setDescription('Show your level and XP')
+      .addUserOption((o) => o.setName('member').setDescription('Member (defaults to you)')),
+    async execute(interaction, ctx) {
+      const lang = await guard(interaction, ctx, 'leveling', { requireManager: false });
+      if (!lang) return;
+      const user = interaction.options.getUser('member') ?? interaction.user;
+      const [row, cfg] = await Promise.all([
+        getMember(ctx.db, interaction.guildId, user.id),
+        readConfig(ctx.db, interaction.guildId),
+      ]);
+      const xp = row?.xp ?? 0;
+      const embed = rankEmbed(lang, { user, ...progress(xp, cfg.curve), xp, rank: row?.rank ?? null });
+      return interaction.reply({ embeds: [embed], allowedMentions: NO_PINGS });
+    },
+  };
+}
+
+export function createLeaderboardCommand() {
+  return {
+    data: new SlashCommandBuilder().setName('leaderboard').setDescription('Show the top members by XP')
+      .addIntegerOption((o) => o.setName('page').setDescription('Page number').setMinValue(1)),
+    async execute(interaction, ctx) {
+      const lang = await guard(interaction, ctx, 'leveling', { requireManager: false });
+      if (!lang) return;
+      const total = await countMembers(ctx.db, interaction.guildId);
+      if (total === 0) {
+        return interaction.reply({ content: t(lang, 'leveling.board.empty'), allowedMentions: NO_PINGS });
+      }
+      const pages = Math.ceil(total / PAGE_SIZE);
+      const page = Math.min(Math.max(interaction.options.getInteger('page') ?? 1, 1), pages);
+      const offset = (page - 1) * PAGE_SIZE;
+      const [members, cfg] = await Promise.all([
+        topMembers(ctx.db, interaction.guildId, PAGE_SIZE, offset),
+        readConfig(ctx.db, interaction.guildId),
+      ]);
+      const rows = members.map((m, i) => ({ ...m, position: offset + i + 1, level: progress(m.xp, cfg.curve).level }));
+      return interaction.reply({ embeds: [leaderboardEmbed(lang, rows, page, pages)], allowedMentions: NO_PINGS });
     },
   };
 }
