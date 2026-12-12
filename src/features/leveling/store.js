@@ -157,3 +157,11 @@ export async function removeReward(db, guildId, level) {
 export async function removeRewardsForRole(db, guildId, roleId) {
   await db.query('DELETE FROM leveling_rewards WHERE guild_id = $1 AND role_id = $2', [guildId, roleId]);
 }
+
+/** Forgets a deleted role: its reward pairs and its exempt and multiplier rows. */
+export async function removeRoleReferences(db, guildId, roleId) {
+  await removeRewardsForRole(db, guildId, roleId);
+  for (const table of ['leveling_exempt', 'leveling_multipliers']) {
+    await db.query(`DELETE FROM ${table} WHERE guild_id = $1 AND kind = 'role' AND target_id = $2`, [guildId, roleId]);
+  }
+}

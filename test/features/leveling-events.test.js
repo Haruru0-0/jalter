@@ -43,9 +43,8 @@ function build(over = {}) {
   return { calls, run: (msg) => event.execute(ctx, msg) };
 }
 
-test('exports one MessageCreate event, wired into the feature', () => {
-  assert.equal(events.length, 1);
-  assert.equal(events[0].name, Events.MessageCreate);
+test('exports the MessageCreate, member join and role delete events, wired into the feature', () => {
+  assert.deepEqual(events.map((e) => e.name), [Events.MessageCreate, Events.GuildMemberAdd, Events.GuildRoleDelete]);
   assert.equal(featureEvents, events);
 });
 
