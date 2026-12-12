@@ -87,8 +87,10 @@ export async function resetMember(db, guildId, userId) {
   await db.query('DELETE FROM leveling_members WHERE guild_id = $1 AND user_id = $2', [guildId, userId]);
 }
 
+/** Deletes every member row of the guild and returns their user ids (one statement, so none is missed). */
 export async function resetGuild(db, guildId) {
-  await db.query('DELETE FROM leveling_members WHERE guild_id = $1', [guildId]);
+  const { rows } = await db.query('DELETE FROM leveling_members WHERE guild_id = $1 RETURNING user_id', [guildId]);
+  return rows.map((r) => r.user_id);
 }
 
 /**

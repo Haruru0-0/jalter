@@ -1,16 +1,23 @@
-// Admin subcommands of /leveling: the reward roles given at a level.
+// Admin subcommands of /leveling: reward roles, manual XP and reset.
+import { ActionRowBuilder, ButtonBuilder, ButtonStyle } from 'discord.js';
 import { guard } from '../../core/guard.js';
 import { ephemeral } from '../../core/replies.js';
 import { setFeature } from '../../db/settings.js';
 import { t } from '../../i18n/index.js';
 import { checkRoleForSetup, roleStillGivable } from '../reactionroles/setup.js';
-import { listRewards, setReward, removeReward, countMembers } from './store.js';
-import { syncAll, syncRunning } from './rewards.js';
+import { logLeveling } from './log.js';
+import {
+  listRewards, setReward, removeReward, countMembers, addXp, setXp, getXp, resetMember, resetGuild,
+} from './store.js';
+import { syncAll, syncMembers, syncRewardRoles, syncRunning } from './rewards.js';
 
 const MIN_LEVEL = 1;
 const MAX_LEVEL = 1000;
 const MAX_REWARDS = 25;
 const MODES = ['stack', 'replace'];
+const MAX_AMOUNT = 1_000_000;
+const MAX_SET = 10_000_000;
+const CONFIRM_TTL_MS = 120_000;
 
 const levelOption = (o) => o.setName('level').setDescription('Level (1-1000)')
   .setMinValue(MIN_LEVEL).setMaxValue(MAX_LEVEL).setRequired(true);
@@ -95,4 +102,125 @@ export async function executeRewards(interaction, ctx) {
   const lang = await guard(interaction, ctx, 'leveling', { requireEnabled: sub === 'sync' });
   if (!lang) return;
   return HANDLERS[interaction.options.getSubcommand()]?.(interaction, ctx, lang);
+}
+
+const XP_SUBCOMMANDS = [
+  ['give', 'Give XP to a member', 1, MAX_AMOUNT, 'XP to add (1-1000000)'],
+  ['remove', 'Take XP from a member', 1, MAX_AMOUNT, 'XP to take (1-1000000)'],
+  ['set', 'Set the XP of a member', 0, MAX_SET, 'New XP (0-10000000)'],
+];
+
+export function xpSubcommands(data) {
+  return data.addSubcommandGroup((g) => {
+    g.setName('xp').setDescription('Change the XP of a member');
+    for (const [name, description, min, max, amount] of XP_SUBCOMMANDS) {
+      g.addSubcommand((s) => s.setName(name).setDescription(description)
+        .addUserOption((o) => o.setName('member').setDescription('Member').setRequired(true))
+        .addIntegerOption((o) => o.setName('amount').setDescription(amount)
+          .setMinValue(min).setMaxValue(max).setRequired(true)));
+    }
+    return g;
+  });
+}
+
+export function resetSubcommand(data) {
+  return data.addSubcommand((s) => s.setName('reset').setDescription('Reset the XP of one member, or of everyone')
+    .addUserOption((o) => o.setName('member').setDescription('Leave empty to reset everyone')));
+}
+
+// The XP is already saved when this runs: a lost reply must not stop the log line or the role sync.
+async function afterChange(interaction, ctx, lang, userId, content, log) {
+  await answer(interaction, content)
+    .catch((err) => console.warn(`Leveling XP reply failed: ${err?.message ?? err}`));
+  await logLeveling(ctx, interaction.guild, lang, { actorId: interaction.user.id, targetId: userId, ...log });
+  // syncRewardRoles never throws.
+  await syncRewardRoles(ctx, interaction.guild, { id: userId });
+}
+
+// Manual XP: no multiplier and no level-up message.
+export async function executeXp(interaction, ctx) {
+  const lang = await guard(interaction, ctx, 'leveling');
+  if (!lang) return;
+  const sub = interaction.options.getSubcommand();
+  const userId = interaction.options.getUser('member').id;
+  const amount = interaction.options.getInteger('amount');
+  const { guildId } = interaction;
+  let before;
+  let after;
+  if (sub === 'set') {
+    before = await getXp(ctx.db, guildId, userId);
+    await setXp(ctx.db, guildId, userId, amount);
+    after = amount;
+  } else {
+    ({ before, after } = await addXp(ctx.db, guildId, userId, sub === 'remove' ? -amount : amount));
+  }
+  const key = { give: 'given', remove: 'removed', set: 'set' }[sub];
+  const content = t(lang, `leveling.xp.${key}`, { user: `<@${userId}>`, amount, xp: after });
+  await afterChange(interaction, ctx, lang, userId, content, {
+    action: `xp ${sub}`, detail: t(lang, 'leveling.log.xp', { before, after }),
+  });
+}
+
+export async function executeReset(interaction, ctx) {
+  const lang = await guard(interaction, ctx, 'leveling');
+  if (!lang) return;
+  const user = interaction.options.getUser('member');
+  if (user) {
+    const before = await getXp(ctx.db, interaction.guildId, user.id);
+    await resetMember(ctx.db, interaction.guildId, user.id);
+    const content = t(lang, 'leveling.reset.member', { user: `<@${user.id}>` });
+    return afterChange(interaction, ctx, lang, user.id, content, {
+      action: 'reset', detail: t(lang, 'leveling.log.xp', { before, after: 0 }),
+    });
+  }
+  const suffix = `${interaction.user.id}:${Date.now()}`;
+  const row = new ActionRowBuilder().addComponents(
+    new ButtonBuilder().setCustomId(`leveling:ok:${suffix}`)
+      .setLabel(t(lang, 'leveling.reset.confirm')).setStyle(ButtonStyle.Danger),
+    new ButtonBuilder().setCustomId(`leveling:no:${suffix}`)
+      .setLabel(t(lang, 'leveling.reset.cancel')).setStyle(ButtonStyle.Secondary),
+  );
+  return interaction.reply(ephemeral({ content: t(lang, 'leveling.reset.warning'), components: [row] }));
+}
+
+// Guilds whose Confirm is being handled, so a double press resets (and logs) once.
+const resetting = new Set();
+
+/** The Confirm and Cancel buttons of `/leveling reset`: `leveling:ok|no:<runner>:<createdAt>`. */
+export async function handleResetButton(interaction, ctx) {
+  const [, action, userId, createdRaw] = interaction.customId.split(':');
+  if (!interaction.isButton?.() || !['ok', 'no'].includes(action)) return;
+  const lang = await guard(interaction, ctx, 'leveling');
+  if (!lang) return;
+  if (interaction.user.id !== userId) {
+    await interaction.reply(ephemeral(t(lang, 'leveling.reset.not_yours')));
+    return;
+  }
+  const close = (content) => interaction.update({ content, components: [] });
+  if (action === 'no') return close(t(lang, 'leveling.reset.cancelled'));
+  const age = Date.now() - Number(createdRaw);
+  if (!(age <= CONFIRM_TTL_MS)) return close(t(lang, 'leveling.reset.expired'));
+
+  const { guild, guildId } = interaction;
+  if (resetting.has(guildId)) return;
+  resetting.add(guildId);
+  let ids;
+  try {
+    ids = await resetGuild(ctx.db, guildId);
+  } finally {
+    resetting.delete(guildId);
+  }
+  const done = t(lang, 'leveling.reset.done', { count: ids.length });
+  // Reply first: the paced role sync can far outlast the 3 seconds Discord allows.
+  await close(done).catch((err) => console.warn(`Leveling reset reply failed: ${err?.message ?? err}`));
+  await logLeveling(ctx, guild, lang, {
+    action: 'reset all', actorId: userId, detail: t(lang, 'leveling.log.all', { count: ids.length }),
+  });
+  // The rows are gone, so /leveling rewards sync would not reach these members.
+  if (!(await listRewards(ctx.db, guildId)).length) return;
+  const totals = await syncMembers(ctx, guild, ids);
+  const content = `${done}\n${t(lang, 'leveling.rewards.sync.done', { count: totals.members, ...totals })}`;
+  // The interaction token may have expired on a long run.
+  await interaction.editReply({ content, components: [] })
+    .catch((err) => console.warn(`Leveling reset reply failed: ${err?.message ?? err}`));
 }

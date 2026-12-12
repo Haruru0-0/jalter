@@ -115,11 +115,33 @@ export async function syncRewardRoles(ctx, guild, member, deps = {}) {
   });
 }
 
+const pause = (ms) => new Promise((r) => setTimeout(r, ms));
+const emptyTotals = () => ({ members: 0, added: 0, removed: 0, skipped: 0 });
+
+// One paced member of a bulk run.
+async function syncNext(ctx, guild, userId, totals, { delayMs, sleep, alert }) {
+  if (totals.members > 0) await sleep(delayMs);
+  totals.members += 1;
+  const r = await syncRewardRoles(ctx, guild, { id: userId }, { alert });
+  totals.added += r.added.length;
+  totals.removed += r.removed.length;
+  totals.skipped += r.skipped.length;
+}
+
+/**
+ * Syncs the given members one at a time with `delayMs` between them: for members whose rows are gone
+ * (reset), which syncAll cannot see. Returns `{ members, added, removed, skipped }` counts.
+ */
+export async function syncMembers(ctx, guild, userIds, { delayMs = SYNC_DELAY_MS, sleep = pause, alert } = {}) {
+  const totals = emptyTotals();
+  for (const userId of userIds) await syncNext(ctx, guild, userId, totals, { delayMs, sleep, alert });
+  return totals;
+}
+
 const running = new Set();
 
 /** True while syncAll runs for the guild. */
 export const syncRunning = (guildId) => running.has(guildId);
-const pause = (ms) => new Promise((r) => setTimeout(r, ms));
 
 /**
  * Re-applies reward roles to every member with a leveling row, one member at a time with `delayMs`
@@ -130,20 +152,13 @@ const pause = (ms) => new Promise((r) => setTimeout(r, ms));
 export async function syncAll(ctx, guild, { delayMs = SYNC_DELAY_MS, sleep = pause, alert } = {}) {
   if (running.has(guild.id)) return null;
   running.add(guild.id);
-  const totals = { members: 0, added: 0, removed: 0, skipped: 0 };
+  const totals = emptyTotals();
   try {
     let after = '';
     for (;;) {
       if (!(await getFeature(ctx.db, guild.id, 'leveling')).enabled) break;
       const page = await membersPage(ctx.db, guild.id, after, PAGE);
-      for (const { userId } of page) {
-        if (totals.members > 0) await sleep(delayMs);
-        totals.members += 1;
-        const r = await syncRewardRoles(ctx, guild, { id: userId }, { alert });
-        totals.added += r.added.length;
-        totals.removed += r.removed.length;
-        totals.skipped += r.skipped.length;
-      }
+      for (const { userId } of page) await syncNext(ctx, guild, userId, totals, { delayMs, sleep, alert });
       if (page.length < PAGE) break;
       after = page.at(-1).userId;
     }

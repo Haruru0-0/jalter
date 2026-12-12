@@ -7,7 +7,9 @@ import { t } from '../../i18n/index.js';
 import { CURVES, progress } from './curve.js';
 import { getMember, topMembers, countMembers } from './store.js';
 import { readConfig, checkConfig, RANGES } from './config.js';
-import { rewardsSubcommands, executeRewards } from './commands-admin.js';
+import {
+  rewardsSubcommands, executeRewards, xpSubcommands, executeXp, resetSubcommand, executeReset, handleResetButton,
+} from './commands-admin.js';
 import { messageSubcommands, executeMessage } from './commands-message.js';
 
 // The option that carries each setting, and the config key it is saved under.
@@ -28,6 +30,8 @@ export function buildData() {
   toggleSubcommands(data);
   rewardsSubcommands(data);
   messageSubcommands(data);
+  xpSubcommands(data);
+  resetSubcommand(data);
   return data
     .addSubcommand((s) => s.setName('config').setDescription('Change the leveling settings')
       .addStringOption((o) => o.setName('curve').setDescription('How fast levels get harder')
@@ -95,11 +99,14 @@ export function createLevelingCommand() {
       const group = interaction.options.getSubcommandGroup?.(false);
       if (group === 'rewards') return executeRewards(interaction, ctx);
       if (group === 'message') return executeMessage(interaction, ctx);
+      if (group === 'xp') return executeXp(interaction, ctx);
       const sub = interaction.options.getSubcommand();
       if (sub === 'enable' || sub === 'disable') return handleToggle(interaction, ctx, 'leveling');
       if (sub === 'config') return executeConfig(interaction, ctx);
       if (sub === 'status') return executeStatus(interaction, ctx);
+      if (sub === 'reset') return executeReset(interaction, ctx);
     },
+    components: { prefix: 'leveling', handle: handleResetButton },
   };
 }
 
