@@ -198,7 +198,7 @@ test('replies follow the server language', async () => {
 test('the rewards group lists its subcommands with level limits and mode choices', () => {
   const group = createLevelingCommand().data.toJSON().options.find((o) => o.name === 'rewards');
   assert.equal(group.type, 2);
-  assert.deepEqual(group.options.map((o) => o.name), ['add', 'remove', 'list', 'mode']);
+  assert.deepEqual(group.options.map((o) => o.name), ['add', 'remove', 'list', 'mode', 'sync']);
   const [addSub, removeSub, , modeSub] = group.options;
   assert.deepEqual(addSub.options.map((o) => [o.name, o.required]), [['level', true], ['role', true]]);
   for (const sub of [addSub, removeSub]) {

@@ -1,0 +1,151 @@
+// Reward roles: works out which reward roles a member should hold at a level and applies the difference.
+// Only roles listed in leveling_rewards are ever added or removed, each one through the same safety rule
+// as reaction roles (not managed, below the bot, no staff permissions) plus the bot's Manage Roles.
+import { serialize } from '../../core/auto-channel.js';
+import { getLang, t } from '../../i18n/index.js';
+import { sendLog } from '../logging/send-log.js';
+import { roleStillGivable } from '../reactionroles/setup.js';
+import { readConfig } from './config.js';
+import { levelFromXp } from './curve.js';
+import { listRewards, membersPage } from './store.js';
+
+const REASON = 'Leveling reward';
+const HOUR_MS = 60 * 60 * 1000;
+export const SYNC_DELAY_MS = 500;
+const PAGE = 100;
+
+/**
+ * Role ids the member should hold at `level`: stack = every reward reached, replace = only the highest
+ * reached. Pure; a role listed at several levels appears once.
+ */
+export function rewardsFor(level, rewards, mode) {
+  const reached = rewards.filter((r) => r.level <= level).sort((a, b) => a.level - b.level);
+  if (!reached.length) return [];
+  if (mode === 'replace') return [reached.at(-1).roleId];
+  return [...new Set(reached.map((r) => r.roleId))];
+}
+
+async function defaultLog(ctx, guild, roleIds) {
+  const lang = await getLang(ctx.db, guild.id);
+  const roles = roleIds.map((id) => `<@&${id}>`).join(', ');
+  await sendLog(ctx, guild.id, 'modAction', { description: t(lang, 'leveling.rewards.log.skipped', { roles }) });
+}
+
+/** At most one mod-log line per guild per `everyMs` about reward roles that could not be applied. Never throws. */
+export function createRewardAlert({ now = Date.now, log = defaultLog, everyMs = HOUR_MS } = {}) {
+  const last = new Map();
+  return async function alert(ctx, guild, roleIds) {
+    try {
+      const at = now();
+      const prev = last.get(guild.id);
+      if (prev !== undefined && at - prev < everyMs) return;
+      last.set(guild.id, at);
+      await log(ctx, guild, roleIds);
+    } catch (err) {
+      console.warn(`leveling reward alert failed: ${err?.message ?? err}`);
+    }
+  };
+}
+
+const rewardAlert = createRewardAlert();
+
+// Unknown permissions (no has()) are not treated as missing: the role call itself would then fail and be skipped.
+function botCanManageRoles(guild) {
+  const perms = guild.members?.me?.permissions;
+  return typeof perms?.has !== 'function' || perms.has('ManageRoles') === true;
+}
+
+async function change(member, verb, roleId) {
+  try {
+    await member.roles[verb](roleId, REASON);
+    return true;
+  } catch (err) {
+    console.warn(`Leveling reward ${verb} failed: ${err?.message ?? err}`);
+    return false;
+  }
+}
+
+async function apply(ctx, guild, userId, level, deps) {
+  const result = { added: [], removed: [], skipped: [] };
+  const rewards = deps.rewards ?? await listRewards(ctx.db, guild.id);
+  if (!rewards.length) return result;
+  const mode = deps.mode ?? (await readConfig(ctx.db, guild.id)).rewardMode;
+  const fresh = await guild.members.fetch({ user: userId, force: true }).catch(() => null);
+  if (!fresh) return result;
+
+  const want = new Set(rewardsFor(level, rewards, mode));
+  const held = fresh.roles.cache;
+  const toAdd = [...want].filter((id) => !held.has(id));
+  const toRemove = [...new Set(rewards.map((r) => r.roleId))].filter((id) => !want.has(id) && held.has(id));
+  const canManage = botCanManageRoles(guild);
+  const safe = (id) => canManage && roleStillGivable(guild, guild.roles.cache.get(id));
+
+  for (const id of toAdd) {
+    if (safe(id) && (await change(fresh, 'add', id))) result.added.push(id);
+    else result.skipped.push(id);
+  }
+  for (const id of toRemove) {
+    if (safe(id) && (await change(fresh, 'remove', id))) result.removed.push(id);
+    else result.skipped.push(id);
+  }
+  if (result.skipped.length) await (deps.alert ?? rewardAlert)(ctx, guild, result.skipped);
+  return result;
+}
+
+/**
+ * Brings one member's reward roles in line with `level`. Fetches the member fresh, one role call per role,
+ * one sync at a time per member. Roles that fail the safety check or whose call throws go to `skipped`
+ * (with a throttled mod-log line). Never throws.
+ * `deps`: { alert, rewards, mode } (the last two let syncAll skip re-reading them per member).
+ */
+export async function syncRewardRoles(ctx, guild, member, level, deps = {}) {
+  const userId = member?.id;
+  if (!userId) return { added: [], removed: [], skipped: [] };
+  return serialize(`leveling-rewards:${guild.id}:${userId}`, async () => {
+    try {
+      return await apply(ctx, guild, userId, level, deps);
+    } catch (err) {
+      console.warn(`Leveling reward sync failed: ${err?.message ?? err}`);
+      return { added: [], removed: [], skipped: [] };
+    }
+  });
+}
+
+const running = new Set();
+
+/** True while syncAll runs for the guild. */
+export const syncRunning = (guildId) => running.has(guildId);
+const pause = (ms) => new Promise((r) => setTimeout(r, ms));
+
+/**
+ * Re-applies reward roles to every member with a leveling row, one member at a time with `delayMs`
+ * between members. Returns `{ members, added, removed, skipped }` counts, or null when a sync is
+ * already running for this guild.
+ */
+export async function syncAll(ctx, guild, { delayMs = SYNC_DELAY_MS, sleep = pause, alert } = {}) {
+  if (running.has(guild.id)) return null;
+  running.add(guild.id);
+  const totals = { members: 0, added: 0, removed: 0, skipped: 0 };
+  try {
+    const rewards = await listRewards(ctx.db, guild.id);
+    if (!rewards.length) return totals;
+    const { rewardMode: mode, curve } = await readConfig(ctx.db, guild.id);
+    let after = '';
+    for (;;) {
+      const page = await membersPage(ctx.db, guild.id, after, PAGE);
+      for (const { userId, xp } of page) {
+        if (totals.members > 0) await sleep(delayMs);
+        totals.members += 1;
+        const r = await syncRewardRoles(ctx, guild, { id: userId }, levelFromXp(xp, curve), { rewards, mode, alert });
+        totals.added += r.added.length;
+        totals.removed += r.removed.length;
+        totals.skipped += r.skipped.length;
+      }
+      if (page.length < PAGE) break;
+      after = page.at(-1).userId;
+    }
+    return totals;
+  } finally {
+    running.delete(guild.id);
+  }
+}

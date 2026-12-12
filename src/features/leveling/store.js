@@ -64,6 +64,16 @@ export async function countMembers(db, guildId) {
   return Number(rows[0].n);
 }
 
+/** One page of `[{ userId, xp }]` ordered by user id, after `afterUserId` (keyset paging, stable while XP changes). */
+export async function membersPage(db, guildId, afterUserId, limit) {
+  const { rows } = await db.query(
+    `SELECT user_id, xp FROM leveling_members WHERE guild_id = $1 AND user_id > $2
+      ORDER BY user_id LIMIT $3`,
+    [guildId, afterUserId ?? '', limit],
+  );
+  return rows.map((r) => ({ userId: r.user_id, xp: Number(r.xp) }));
+}
+
 export async function resetMember(db, guildId, userId) {
   await db.query('DELETE FROM leveling_members WHERE guild_id = $1 AND user_id = $2', [guildId, userId]);
 }

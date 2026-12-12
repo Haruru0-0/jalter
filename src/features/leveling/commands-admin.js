@@ -4,7 +4,8 @@ import { ephemeral } from '../../core/replies.js';
 import { setFeature } from '../../db/settings.js';
 import { t } from '../../i18n/index.js';
 import { checkRoleForSetup, roleStillGivable } from '../reactionroles/setup.js';
-import { listRewards, setReward, removeReward } from './store.js';
+import { listRewards, setReward, removeReward, countMembers } from './store.js';
+import { syncAll, syncRunning } from './rewards.js';
 
 const MIN_LEVEL = 1;
 const MAX_LEVEL = 1000;
@@ -24,7 +25,8 @@ export function rewardsSubcommands(data) {
     .addSubcommand((s) => s.setName('list').setDescription('Show the reward roles'))
     .addSubcommand((s) => s.setName('mode').setDescription('Keep old reward roles, or only the highest')
       .addStringOption((o) => o.setName('mode').setDescription('stack keeps all, replace keeps the highest')
-        .addChoices(...MODES.map((m) => ({ name: m, value: m }))).setRequired(true))));
+        .addChoices(...MODES.map((m) => ({ name: m, value: m }))).setRequired(true)))
+    .addSubcommand((s) => s.setName('sync').setDescription('Re-apply the reward roles to every member')));
 }
 
 // Replies are ephemeral and never ping the roles they name.
@@ -70,7 +72,22 @@ async function mode(interaction, ctx, lang) {
   return answer(interaction, t(lang, `leveling.rewards.mode.${rewardMode}`));
 }
 
-const HANDLERS = { add, remove, list, mode };
+// Replies at once (the run can outlast the interaction token), then edits in the totals when it can.
+async function sync(interaction, ctx, lang) {
+  const guildId = interaction.guildId;
+  if (!(await listRewards(ctx.db, guildId)).length) return answer(interaction, t(lang, 'leveling.rewards.none'));
+  if (syncRunning(guildId)) return answer(interaction, t(lang, 'leveling.rewards.sync.busy'));
+  const count = await countMembers(ctx.db, guildId);
+  await answer(interaction, t(lang, 'leveling.rewards.sync.started', { count }));
+  const totals = await syncAll(ctx, interaction.guild);
+  const content = totals
+    ? t(lang, 'leveling.rewards.sync.done', { count: totals.members, ...totals })
+    : t(lang, 'leveling.rewards.sync.busy');
+  await interaction.editReply({ content, allowedMentions: { parse: [] } })
+    .catch((err) => console.warn(`Leveling sync reply failed: ${err?.message ?? err}`));
+}
+
+const HANDLERS = { add, remove, list, mode, sync };
 
 export async function executeRewards(interaction, ctx) {
   const lang = await guard(interaction, ctx, 'leveling', { requireEnabled: false });

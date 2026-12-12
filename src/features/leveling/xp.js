@@ -2,6 +2,7 @@
 import { readConfig } from './config.js';
 import { levelFromXp } from './curve.js';
 import { addXp, claimCooldown } from './store.js';
+import { syncRewardRoles } from './rewards.js';
 
 // 55 s (not 60) so a ~60 s voice tick with jitter is never skipped.
 const VOICE_COOLDOWN_SEC = 55;
@@ -11,6 +12,7 @@ const COLUMN = { text: 'last_text_at', reaction: 'last_reaction_at', voice: 'las
  * Returns `{ before, after, levelBefore, levelAfter }`, or null when skipped (cooldown).
  * `ctx.rand` (default Math.random) makes the roll testable. `ctx.now` may return a Date or
  * epoch milliseconds (so `Date.now` works); it is normalised once below.
+ * When the level changes (either direction) the member's reward roles are synced before returning.
  */
 export async function awardXp(ctx, { guild, member, userId, channelId, source, amount }) {
   const column = COLUMN[source];
@@ -32,10 +34,15 @@ export async function awardXp(ctx, { guild, member, userId, channelId, source, a
     }
   }
   const { before, after } = await addXp(ctx.db, guild.id, id, gain);
-  return {
-    before,
-    after,
-    levelBefore: levelFromXp(before, cfg.curve),
-    levelAfter: levelFromXp(after, cfg.curve),
-  };
+  const levelBefore = levelFromXp(before, cfg.curve);
+  const levelAfter = levelFromXp(after, cfg.curve);
+  if (levelBefore !== levelAfter) {
+    // The XP is already saved: a failed role sync must never undo or break the award.
+    try {
+      await syncRewardRoles(ctx, guild, member?.id ? member : { id }, levelAfter);
+    } catch (err) {
+      console.warn(`Leveling reward sync after award failed: ${err?.message ?? err}`);
+    }
+  }
+  return { before, after, levelBefore, levelAfter };
 }
