@@ -1,6 +1,7 @@
 // Awards XP for one event: reads the config, applies the source's cooldown, adds the XP.
 import { readConfig } from './config.js';
 import { levelFromXp } from './curve.js';
+import { announceLevelUp } from './levelup.js';
 import { addXp, claimCooldown } from './store.js';
 import { syncRewardRoles } from './rewards.js';
 
@@ -12,7 +13,8 @@ const COLUMN = { text: 'last_text_at', reaction: 'last_reaction_at', voice: 'las
  * Returns `{ before, after, levelBefore, levelAfter }`, or null when skipped (cooldown).
  * `ctx.rand` (default Math.random) makes the roll testable. `ctx.now` may return a Date or
  * epoch milliseconds (so `Date.now` works); it is normalised once below.
- * When the level changes (either direction) the member's reward roles are synced before returning.
+ * When the level changes (either direction) the member's reward roles are synced before returning;
+ * when it rose, one level-up message is sent (however many levels were gained).
  */
 export async function awardXp(ctx, { guild, member, userId, channelId, source, amount }) {
   const column = COLUMN[source];
@@ -43,6 +45,10 @@ export async function awardXp(ctx, { guild, member, userId, channelId, source, a
     } catch (err) {
       console.warn(`Leveling reward sync after award failed: ${err?.message ?? err}`);
     }
+  }
+  // announceLevelUp never throws.
+  if (levelAfter > levelBefore) {
+    await announceLevelUp(ctx, { guild, member, userId: id, level: levelAfter, xp: after, channelId, source });
   }
   return { before, after, levelBefore, levelAfter };
 }
