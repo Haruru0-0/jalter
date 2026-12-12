@@ -75,6 +75,7 @@
   "leveling.message.embedMissing": "لا يوجد إمبد باسم `{name}`. أنشئه أولاً بالأمر /embed.",
   "leveling.message.channelSet": "ستُرسل رسائل رفع المستوى الآن إلى {channel}.",
   "leveling.message.channelCleared": "ستُرسل رسائل رفع المستوى الآن إلى القناة التي كان العضو يدردش فيها.",
+  "leveling.message.botCannotPost": "لا يمكنني رؤية {channel} أو إرسال الرسائل فيها. تحقق من صلاحياتي هناك.",
   "leveling.message.mode.text": "رسائل رفع المستوى مفعّلة.",
   "leveling.message.mode.off": "رسائل رفع المستوى متوقفة.",
   "reactionroles.log.danger": "رُفض منح رتبة تفاعل على الرسالة {message}: البوت لم يعد قادرًا على إعطاء {role}",

@@ -75,6 +75,7 @@
   "leveling.message.embedMissing": "Aucun embed nommé `{name}`. Créez-le d’abord avec /embed.",
   "leveling.message.channelSet": "Les messages de montée de niveau vont maintenant dans {channel}.",
   "leveling.message.channelCleared": "Les messages de montée de niveau vont maintenant dans le salon où le membre discutait.",
+  "leveling.message.botCannotPost": "Je ne peux pas voir ou envoyer de messages dans {channel}. Vérifiez mes permissions dans ce salon.",
   "leveling.message.mode.text": "Les messages de montée de niveau sont activés.",
   "leveling.message.mode.off": "Les messages de montée de niveau sont désactivés.",
   "reactionroles.log.danger": "Attribution de rôle par réaction refusée sur le message {message} : le bot ne peut plus donner {role}",

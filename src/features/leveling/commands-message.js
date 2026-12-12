@@ -1,6 +1,7 @@
 // Admin subcommands of /leveling message: what the level-up message says and where it goes.
 import { ChannelType, MessageFlags } from 'discord.js';
 import { guard } from '../../core/guard.js';
+import { memberCanPost } from '../../core/permissions.js';
 import { ephemeral } from '../../core/replies.js';
 import { setFeature } from '../../db/settings.js';
 import { t } from '../../i18n/index.js';
@@ -12,7 +13,7 @@ import { getMember } from './store.js';
 
 export const TEXT_MAX = 1500;
 const MODES = ['text', 'off'];
-// Looser than extractEmbedRefs on purpose, so a mistyped name is refused instead of posted as text.
+// Looser than extractEmbedRefs on purpose, so a mistyped tag is refused or repaired, never posted as text.
 const EMBED_TAG = /\{embed:([^}]*)\}/g;
 
 export function messageSubcommands(data) {
@@ -48,12 +49,20 @@ async function text(interaction, ctx, lang) {
       return answer(interaction, t(lang, 'leveling.message.embedMissing', { name: raw.slice(0, 50) }));
     }
   }
-  await save(ctx, interaction, { announceText: value });
+  // extractEmbedRefs allows no spaces, so each tag is saved with the normalized name.
+  const announceText = value.replace(EMBED_TAG, (_tag, raw) => `{embed:${normalizeEmbedName(raw)}}`);
+  await save(ctx, interaction, { announceText });
   return answer(interaction, t(lang, 'leveling.message.textSaved'));
 }
 
 async function channel(interaction, ctx, lang) {
   const chosen = interaction.options.getChannel('channel');
+  if (chosen) {
+    if (!memberCanPost(chosen, interaction.member)) return answer(interaction, t(lang, 'common.cannotPostThere'));
+    if (!memberCanPost(chosen, interaction.guild.members?.me)) {
+      return answer(interaction, t(lang, 'leveling.message.botCannotPost', { channel: `<#${chosen.id}>` }));
+    }
+  }
   await save(ctx, interaction, { announceChannelId: chosen?.id ?? null });
   return answer(interaction, chosen
     ? t(lang, 'leveling.message.channelSet', { channel: `<#${chosen.id}>` })

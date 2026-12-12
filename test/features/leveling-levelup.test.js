@@ -223,13 +223,19 @@ test('awardXp still awards when the announcement fails', async (tc) => {
 
 // --- /leveling message ---
 
+// A chosen channel where only the listed ids may see and post.
+const pick = (allowed = ['admin', 'bot']) => ({
+  id: 'c2',
+  permissionsFor: (who) => ({ has: () => allowed.includes(who.id) }),
+});
+
 async function run(sub, { options = {}, manage = true, ctx = makeCtx().ctx } = {}) {
   const replies = [];
   const get = (n) => options[n] ?? null;
   let deferred = null;
   const interaction = {
     guildId: G,
-    guild,
+    guild: { ...guild, members: { me: { id: 'bot' } } },
     user: fakeUser('admin'),
     member: {
       ...fakeMember('admin'),
@@ -289,11 +295,40 @@ test('message text refuses blank, too long and unknown embeds, keeping the old v
   await run('text', { options: { text: 'x'.repeat(1500) } });
   assert.equal((await saved()).announceText.length, 1500);
   await run('text', { options: { text: '{embed:Welcome}' } });
-  assert.equal((await saved()).announceText, '{embed:Welcome}');
+  assert.equal((await saved()).announceText, '{embed:welcome}');
+});
+
+test('message text saves spaced embed tags in the form that sends the embed', async () => {
+  await addEmbed('welcome', { description: 'hi' });
+  for (const text of ['GG {embed: welcome}', 'GG {embed:welcome }', 'GG {embed: Welcome }']) {
+    const reply = await run('text', { options: { text } });
+    assert.equal(reply.content, 'The level-up message is saved.');
+    assert.equal((await saved()).announceText, 'GG {embed:welcome}');
+  }
+  const h = makeCtx();
+  await announceLevelUp(h.ctx, up());
+  assert.equal(h.sends[0].content, 'GG');
+  assert.equal(h.sends[0].embeds.length, 1);
+});
+
+test('message channel refuses a channel the caller cannot post in', async () => {
+  await config({ announceChannelId: 'c1' });
+  const reply = await run('channel', { options: { channel: pick(['bot']) } });
+  assert.equal(reply.content, 'You do not have permission to see or send messages in that channel.');
+  assert.equal(reply.flags, 64);
+  assert.equal((await saved()).announceChannelId, 'c1');
+});
+
+test('message channel refuses a channel the bot cannot post in', async () => {
+  await config({ announceChannelId: 'c1' });
+  const reply = await run('channel', { options: { channel: pick(['admin']) } });
+  assert.equal(reply.content, 'I cannot see or send messages in <#c2>. Check my permissions there.');
+  assert.equal(reply.flags, 64);
+  assert.equal((await saved()).announceChannelId, 'c1');
 });
 
 test('message channel sets and clears the channel', async () => {
-  let reply = await run('channel', { options: { channel: { id: 'c2' } } });
+  let reply = await run('channel', { options: { channel: pick() } });
   assert.equal(reply.content, 'Level-up messages now go to <#c2>.');
   assert.equal((await saved()).announceChannelId, 'c2');
   reply = await run('channel');
