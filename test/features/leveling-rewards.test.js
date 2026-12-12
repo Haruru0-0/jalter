@@ -4,12 +4,13 @@ import { testDb } from '../helpers/db.js';
 import { resetDb } from '../../src/db/index.js';
 import { setFeature } from '../../src/db/settings.js';
 import { t } from '../../src/i18n/index.js';
-import { setReward, setXp } from '../../src/features/leveling/store.js';
+import { setReward, removeReward, setXp } from '../../src/features/leveling/store.js';
 import { awardXp } from '../../src/features/leveling/xp.js';
 import { createLevelingCommand } from '../../src/features/leveling/commands.js';
 import {
   rewardsFor, syncRewardRoles, syncAll, createRewardAlert,
 } from '../../src/features/leveling/rewards.js';
+import { FEATURES, setupCommand } from '../../src/core/registry.js';
 import { fakeDiscordMember, heldRoles } from '../helpers/discord-member.js';
 
 let db;
@@ -42,10 +43,17 @@ async function seedRewards(pairs = [[5, 'r5'], [10, 'r10'], [20, 'r20']]) {
   for (const [level, id] of pairs) await setReward(db, G, level, id);
 }
 
-const setMode = (rewardMode) => setFeature(db, G, 'leveling', { config: { rewardMode, curve: 'flat' } });
+// Flat curve: level L needs 300 * L XP.
+const setMode = (rewardMode) => setFeature(db, G, 'leveling', { enabled: true, config: { rewardMode, curve: 'flat' } });
 
 // Never sends a mod log unless a test asks for it.
 const noAlert = { alert: async () => {} };
+
+// Saves the XP of `level` (flat curve) for the member, then syncs: the sync reads the level from the DB.
+async function syncAt(guild, member, level, deps = noAlert) {
+  await setXp(db, G, member.id, 300 * level);
+  return syncRewardRoles({ db }, guild, member, deps);
+}
 
 async function quiet(fn) {
   const warn = console.warn;
@@ -72,7 +80,7 @@ test('sync in stack mode adds every missing reached role and keeps the ones held
   await setMode('stack');
   const guild = makeGuild();
   const member = fakeDiscordMember(guild, { id: 'u1', held: ['r5', 'other'] });
-  const result = await syncRewardRoles({ db }, guild, member, 12, noAlert);
+  const result = await syncAt(guild, member, 12, noAlert);
   assert.deepEqual(result, { added: ['r10'], removed: [], skipped: [] });
   assert.deepEqual(heldRoles(member), ['other', 'r10', 'r5']);
   assert.deepEqual(member.calls, [['put', 'r10']]);
@@ -83,7 +91,7 @@ test('sync in replace mode adds the highest role and removes the lower one, one 
   await setMode('replace');
   const guild = makeGuild();
   const member = fakeDiscordMember(guild, { id: 'u1', held: ['r5', 'other'] });
-  const result = await syncRewardRoles({ db }, guild, member, 12, noAlert);
+  const result = await syncAt(guild, member, 12, noAlert);
   assert.deepEqual(result, { added: ['r10'], removed: ['r5'], skipped: [] });
   assert.deepEqual(heldRoles(member), ['other', 'r10']);
   assert.deepEqual(member.calls, [['put', 'r10'], ['delete', 'r5']]);
@@ -96,7 +104,7 @@ test('sync decides on a freshly fetched member, not the stale cache', async () =
   // Discord already holds r10 but the cached view does not show it yet.
   const member = fakeDiscordMember(guild, { id: 'u1', held: [] });
   member.server.add('r10');
-  const result = await syncRewardRoles({ db }, guild, member, 12, noAlert);
+  const result = await syncAt(guild, member, 12, noAlert);
   assert.deepEqual(result, { added: [], removed: [], skipped: [] });
   assert.deepEqual(member.calls, []);
   assert.deepEqual(guild.members.fetches, [{ user: 'u1', force: true }]);
@@ -107,7 +115,7 @@ test('sync never touches a role that is not a reward role', async () => {
   await setMode('replace');
   const guild = makeGuild();
   const member = fakeDiscordMember(guild, { id: 'u1', held: ['other', 'high', 'r20'] });
-  const result = await syncRewardRoles({ db }, guild, member, 0, noAlert);
+  const result = await syncAt(guild, member, 0, noAlert);
   assert.deepEqual(result, { added: [], removed: ['r20'], skipped: [] });
   assert.deepEqual(heldRoles(member), ['high', 'other']);
   assert.deepEqual(member.calls, [['delete', 'r20']]);
@@ -119,10 +127,10 @@ test('when the level falls below a reward its role is removed, in both modes', a
     await setMode(mode);
     const guild = makeGuild();
     const member = fakeDiscordMember(guild, { id: 'u1', held: mode === 'stack' ? ['r5', 'r10'] : ['r10'] });
-    const result = await syncRewardRoles({ db }, guild, member, 7, noAlert);
+    const result = await syncAt(guild, member, 7, noAlert);
     assert.deepEqual(result, { added: mode === 'replace' ? ['r5'] : [], removed: ['r10'], skipped: [] }, mode);
     assert.deepEqual(heldRoles(member), ['r5'], mode);
-    const down = await syncRewardRoles({ db }, guild, member, 0, noAlert);
+    const down = await syncAt(guild, member, 0, noAlert);
     assert.deepEqual(down, { added: [], removed: ['r5'], skipped: [] }, mode);
     assert.deepEqual(heldRoles(member), [], mode);
   }
@@ -140,18 +148,18 @@ test('a role the bot cannot give is skipped, the others still apply, and the log
   const alert = createRewardAlert({ now: () => now, log: async (ctx, g, ids) => { logs.push([g.id, ids]); } });
 
   const member = fakeDiscordMember(guild, { id: 'u1', held: [] });
-  const result = await syncRewardRoles({ db }, guild, member, 9, { alert });
+  const result = await syncAt(guild, member, 9, { alert });
   assert.deepEqual(result, { added: ['r5'], removed: [], skipped: ['staff', 'high', 'gone'] });
   assert.deepEqual(heldRoles(member), ['r5']);
   assert.deepEqual(member.calls, [['put', 'r5']]);
 
   now += 30 * 60 * 1000;
-  const again = await syncRewardRoles({ db }, guild, member, 9, { alert });
+  const again = await syncAt(guild, member, 9, { alert });
   assert.deepEqual(again.skipped, ['staff', 'high', 'gone']);
   assert.deepEqual(logs, [[G, ['staff', 'high', 'gone']]]);
 
   now += 31 * 60 * 1000;
-  await syncRewardRoles({ db }, guild, member, 9, { alert });
+  await syncAt(guild, member, 9, { alert });
   assert.equal(logs.length, 2);
 });
 
@@ -161,7 +169,7 @@ test('a surplus role the bot cannot manage is skipped, not removed', async () =>
   await setMode('stack');
   const guild = makeGuild();
   const member = fakeDiscordMember(guild, { id: 'u1', held: ['r5', 'high'] });
-  const result = await syncRewardRoles({ db }, guild, member, 6, noAlert);
+  const result = await syncAt(guild, member, 6, noAlert);
   assert.deepEqual(result, { added: [], removed: [], skipped: ['high'] });
   assert.deepEqual(heldRoles(member), ['high', 'r5']);
   assert.deepEqual(member.calls, []);
@@ -174,7 +182,7 @@ test('without Manage Roles every change is skipped and nothing is called', async
   const member = fakeDiscordMember(guild, { id: 'u1', held: ['r5'] });
   const logs = [];
   const alert = createRewardAlert({ log: async (ctx, g, ids) => { logs.push(ids); } });
-  const result = await syncRewardRoles({ db }, guild, member, 12, { alert });
+  const result = await syncAt(guild, member, 12, { alert });
   assert.deepEqual(result, { added: [], removed: [], skipped: ['r10', 'r5'] });
   assert.deepEqual(member.calls, []);
   assert.deepEqual(logs, [['r10', 'r5']]);
@@ -186,7 +194,7 @@ test('a thrown roles.add does not propagate: the role is skipped and the rest st
   const guild = makeGuild();
   const member = fakeDiscordMember(guild, { id: 'u1', held: ['r5'] });
   member.failOn.add('put');
-  const result = await quiet(() => syncRewardRoles({ db }, guild, member, 12, noAlert));
+  const result = await quiet(() => syncAt(guild, member, 12, noAlert));
   assert.deepEqual(result, { added: [], removed: ['r5'], skipped: ['r10'] });
   assert.deepEqual(heldRoles(member), []);
 });
@@ -196,7 +204,7 @@ test('a member who cannot be fetched (left the server) changes nothing and does 
   const guild = makeGuild();
   const member = fakeDiscordMember(guild, { id: 'u1', held: [] });
   guild.members.failFetch = true;
-  const result = await quiet(() => syncRewardRoles({ db }, guild, member, 12, noAlert));
+  const result = await quiet(() => syncAt(guild, member, 12, noAlert));
   assert.deepEqual(result, { added: [], removed: [], skipped: [] });
   assert.deepEqual(member.calls, []);
 });
@@ -204,7 +212,7 @@ test('a member who cannot be fetched (left the server) changes nothing and does 
 test('no reward roles configured: no fetch, no change', async () => {
   const guild = makeGuild();
   const member = fakeDiscordMember(guild, { id: 'u1', held: ['other'] });
-  const result = await syncRewardRoles({ db }, guild, member, 50, noAlert);
+  const result = await syncAt(guild, member, 50, noAlert);
   assert.deepEqual(result, { added: [], removed: [], skipped: [] });
   assert.deepEqual(guild.members.fetches, []);
 });
@@ -288,6 +296,7 @@ test('syncAll walks every member with XP, paced, and sums the changes', async ()
 
 test('syncAll refuses to run twice at once for a guild', async () => {
   await seedRewards();
+  await setMode('stack');
   await setXp(db, G, 'a', 300 * 12);
   const { guild } = multiGuild({ a: [] });
   let release;
@@ -338,6 +347,7 @@ test('/leveling rewards sync replies ephemerally first, then gives a member who 
 });
 
 test('/leveling rewards sync with no rewards says so, and a non-manager is refused', async () => {
+  await setMode('stack');
   const { guild } = multiGuild({});
   let interaction = syncInteraction(guild);
   await createLevelingCommand().execute(interaction, { db });
@@ -348,4 +358,60 @@ test('/leveling rewards sync with no rewards says so, and a non-manager is refus
   interaction = syncInteraction(guild, { manage: false });
   await createLevelingCommand().execute(interaction, { db });
   assert.deepEqual(interaction.sent.map(([k, p]) => [k, p.content]), [['reply', t('en', 'common.notAllowed')]]);
+});
+
+test('a reward removed during a syncAll run is not granted to the members still to come', async () => {
+  await seedRewards();
+  await setMode('stack');
+  await setXp(db, G, 'a', 300 * 12);
+  await setXp(db, G, 'b', 300 * 12);
+  const { guild, members } = multiGuild({ a: [], b: [] });
+  // The admin removes the level 10 reward while the run waits between a and b.
+  const sleep = async () => { await removeReward(db, G, 10); };
+  const result = await syncAll({ db }, guild, { delayMs: 1, sleep, ...noAlert });
+  assert.deepEqual(result, { members: 2, added: 3, removed: 0, skipped: 0 });
+  assert.deepEqual(heldRoles(members.a), ['r10', 'r5']);
+  assert.deepEqual(heldRoles(members.b), ['r5']);
+});
+
+test('XP raised after syncAll read the page keeps the role the member just earned', async () => {
+  await seedRewards();
+  await setMode('replace');
+  await setXp(db, G, 'a', 300 * 3);
+  await setXp(db, G, 'b', 300 * 3);
+  const { guild, members } = multiGuild({ a: [], b: ['r10'] });
+  // b reaches level 12 (and earns r10) after the page with b's old XP was read.
+  const sleep = async () => { await setXp(db, G, 'b', 300 * 12); };
+  const result = await syncAll({ db }, guild, { delayMs: 1, sleep, ...noAlert });
+  assert.deepEqual(result, { members: 2, added: 0, removed: 0, skipped: 0 });
+  assert.deepEqual(heldRoles(members.b), ['r10']);
+  assert.deepEqual(members.b.calls, []);
+});
+
+test('the level is read inside the member lock: a sync queued with older XP still applies the newest XP', async () => {
+  await seedRewards();
+  await setMode('replace');
+  const guild = makeGuild();
+  const member = fakeDiscordMember(guild, { id: 'u1', held: [] });
+  await setXp(db, G, 'u1', 300 * 5);
+  const first = syncRewardRoles({ db }, guild, member, noAlert);
+  const second = syncRewardRoles({ db }, guild, member, noAlert);
+  await setXp(db, G, 'u1', 300 * 12);
+  await Promise.all([first, second]);
+  assert.deepEqual(heldRoles(member), ['r10']);
+});
+
+test('/leveling rewards sync is refused while the feature is off, and syncAll stops when it is off', async () => {
+  await seedRewards();
+  await setFeature(db, G, 'leveling', { enabled: false, config: { curve: 'flat' } });
+  await setXp(db, G, 'a', 300 * 12);
+  const { guild, members } = multiGuild({ a: [] });
+  const interaction = syncInteraction(guild);
+  await createLevelingCommand().execute(interaction, { db });
+  const command = `/${setupCommand(FEATURES.find((f) => f.key === 'leveling'))}`;
+  assert.deepEqual(interaction.sent.map(([k, p]) => [k, p.content, p.flags]),
+    [['reply', t('en', 'common.featureOff', { command }), 64]]);
+  assert.deepEqual(await syncAll({ db }, guild, noAlert), { members: 0, added: 0, removed: 0, skipped: 0 });
+  assert.deepEqual(heldRoles(members.a), []);
+  assert.deepEqual(members.a.calls, []);
 });

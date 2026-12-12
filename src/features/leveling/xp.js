@@ -39,7 +39,7 @@ export async function awardXp(ctx, { guild, member, userId, channelId, source, a
   if (levelBefore !== levelAfter) {
     // The XP is already saved: a failed role sync must never undo or break the award.
     try {
-      await syncRewardRoles(ctx, guild, member?.id ? member : { id }, levelAfter);
+      await syncRewardRoles(ctx, guild, member?.id ? member : { id });
     } catch (err) {
       console.warn(`Leveling reward sync after award failed: ${err?.message ?? err}`);
     }

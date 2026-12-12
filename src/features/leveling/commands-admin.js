@@ -90,7 +90,9 @@ async function sync(interaction, ctx, lang) {
 const HANDLERS = { add, remove, list, mode, sync };
 
 export async function executeRewards(interaction, ctx) {
-  const lang = await guard(interaction, ctx, 'leveling', { requireEnabled: false });
+  const sub = interaction.options.getSubcommand();
+  // Setup works while the feature is off; a sync that hands out roles does not.
+  const lang = await guard(interaction, ctx, 'leveling', { requireEnabled: sub === 'sync' });
   if (!lang) return;
   return HANDLERS[interaction.options.getSubcommand()]?.(interaction, ctx, lang);
 }

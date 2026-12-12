@@ -7,7 +7,8 @@ import { sendLog } from '../logging/send-log.js';
 import { roleStillGivable } from '../reactionroles/setup.js';
 import { readConfig } from './config.js';
 import { levelFromXp } from './curve.js';
-import { listRewards, membersPage } from './store.js';
+import { getFeature } from '../../db/settings.js';
+import { getXp, listRewards, membersPage } from './store.js';
 
 const REASON = 'Leveling reward';
 const HOUR_MS = 60 * 60 * 1000;
@@ -65,11 +66,14 @@ async function change(member, verb, roleId) {
   }
 }
 
-async function apply(ctx, guild, userId, level, deps) {
+// Runs inside the member lock: the rewards, the mode, the curve and the XP are all read here, so the
+// last sync to run always applies the current state, never a level computed before an earlier sync.
+async function apply(ctx, guild, userId, deps) {
   const result = { added: [], removed: [], skipped: [] };
-  const rewards = deps.rewards ?? await listRewards(ctx.db, guild.id);
+  const rewards = await listRewards(ctx.db, guild.id);
   if (!rewards.length) return result;
-  const mode = deps.mode ?? (await readConfig(ctx.db, guild.id)).rewardMode;
+  const { rewardMode: mode, curve } = await readConfig(ctx.db, guild.id);
+  const level = levelFromXp(await getXp(ctx.db, guild.id, userId), curve);
   const fresh = await guild.members.fetch({ user: userId, force: true }).catch(() => null);
   if (!fresh) return result;
 
@@ -93,17 +97,17 @@ async function apply(ctx, guild, userId, level, deps) {
 }
 
 /**
- * Brings one member's reward roles in line with `level`. Fetches the member fresh, one role call per role,
- * one sync at a time per member. Roles that fail the safety check or whose call throws go to `skipped`
- * (with a throttled mod-log line). Never throws.
- * `deps`: { alert, rewards, mode } (the last two let syncAll skip re-reading them per member).
+ * Brings one member's reward roles in line with the level of their saved XP (read inside the lock).
+ * Fetches the member fresh, one role call per role, one sync at a time per member. Roles that fail the
+ * safety check or whose call throws go to `skipped` (with a throttled mod-log line). Never throws.
+ * `deps.alert` replaces the hourly mod-log alert (tests).
  */
-export async function syncRewardRoles(ctx, guild, member, level, deps = {}) {
+export async function syncRewardRoles(ctx, guild, member, deps = {}) {
   const userId = member?.id;
   if (!userId) return { added: [], removed: [], skipped: [] };
   return serialize(`leveling-rewards:${guild.id}:${userId}`, async () => {
     try {
-      return await apply(ctx, guild, userId, level, deps);
+      return await apply(ctx, guild, userId, deps);
     } catch (err) {
       console.warn(`Leveling reward sync failed: ${err?.message ?? err}`);
       return { added: [], removed: [], skipped: [] };
@@ -119,24 +123,23 @@ const pause = (ms) => new Promise((r) => setTimeout(r, ms));
 
 /**
  * Re-applies reward roles to every member with a leveling row, one member at a time with `delayMs`
- * between members. Returns `{ members, added, removed, skipped }` counts, or null when a sync is
- * already running for this guild.
+ * between members. Each member's sync reads the rewards, mode and XP afresh, so changes made during the
+ * run apply to the members still to come. Stops (checked once per page) when the feature is turned off.
+ * Returns `{ members, added, removed, skipped }` counts, or null when a sync is already running here.
  */
 export async function syncAll(ctx, guild, { delayMs = SYNC_DELAY_MS, sleep = pause, alert } = {}) {
   if (running.has(guild.id)) return null;
   running.add(guild.id);
   const totals = { members: 0, added: 0, removed: 0, skipped: 0 };
   try {
-    const rewards = await listRewards(ctx.db, guild.id);
-    if (!rewards.length) return totals;
-    const { rewardMode: mode, curve } = await readConfig(ctx.db, guild.id);
     let after = '';
     for (;;) {
+      if (!(await getFeature(ctx.db, guild.id, 'leveling')).enabled) break;
       const page = await membersPage(ctx.db, guild.id, after, PAGE);
-      for (const { userId, xp } of page) {
+      for (const { userId } of page) {
         if (totals.members > 0) await sleep(delayMs);
         totals.members += 1;
-        const r = await syncRewardRoles(ctx, guild, { id: userId }, levelFromXp(xp, curve), { rewards, mode, alert });
+        const r = await syncRewardRoles(ctx, guild, { id: userId }, { alert });
         totals.added += r.added.length;
         totals.removed += r.removed.length;
         totals.skipped += r.skipped.length;

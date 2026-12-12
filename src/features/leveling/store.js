@@ -64,6 +64,15 @@ export async function countMembers(db, guildId) {
   return Number(rows[0].n);
 }
 
+/** The member's XP, 0 when they have no row. */
+export async function getXp(db, guildId, userId) {
+  const { rows } = await db.query(
+    'SELECT xp FROM leveling_members WHERE guild_id = $1 AND user_id = $2',
+    [guildId, userId],
+  );
+  return rows[0] ? Number(rows[0].xp) : 0;
+}
+
 /** One page of `[{ userId, xp }]` ordered by user id, after `afterUserId` (keyset paging, stable while XP changes). */
 export async function membersPage(db, guildId, afterUserId, limit) {
   const { rows } = await db.query(
