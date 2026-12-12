@@ -142,7 +142,8 @@ export async function executeXp(interaction, ctx) {
   const lang = await guard(interaction, ctx, 'leveling');
   if (!lang) return;
   const sub = interaction.options.getSubcommand();
-  const userId = interaction.options.getUser('member').id;
+  const { id: userId, bot } = interaction.options.getUser('member');
+  if (bot) return answer(interaction, t(lang, 'leveling.xp.bot'));
   const amount = interaction.options.getInteger('amount');
   const { guildId } = interaction;
   let before;
@@ -183,8 +184,8 @@ export async function executeReset(interaction, ctx) {
   return interaction.reply(ephemeral({ content: t(lang, 'leveling.reset.warning'), components: [row] }));
 }
 
-// Guilds whose Confirm is being handled, so a double press resets (and logs) once.
-const resetting = new Set();
+// Confirmations already pressed (Confirm or Cancel), so each one acts once.
+const consumed = new Set();
 
 /** The Confirm and Cancel buttons of `/leveling reset`: `leveling:ok|no:<runner>:<createdAt>`. */
 export async function handleResetButton(interaction, ctx) {
@@ -196,19 +197,23 @@ export async function handleResetButton(interaction, ctx) {
     await interaction.reply(ephemeral(t(lang, 'leveling.reset.not_yours')));
     return;
   }
+  const { guild, guildId } = interaction;
+  const key = `${guildId}:${userId}:${createdRaw}`;
+  // No await between the check and the add: two presses cannot both pass.
+  if (consumed.has(key)) return interaction.deferUpdate();
+  consumed.add(key);
+  setTimeout(() => consumed.delete(key), CONFIRM_TTL_MS + 5000).unref?.();
   const close = (content) => interaction.update({ content, components: [] });
   if (action === 'no') return close(t(lang, 'leveling.reset.cancelled'));
   const age = Date.now() - Number(createdRaw);
   if (!(age <= CONFIRM_TTL_MS)) return close(t(lang, 'leveling.reset.expired'));
 
-  const { guild, guildId } = interaction;
-  if (resetting.has(guildId)) return;
-  resetting.add(guildId);
   let ids;
   try {
     ids = await resetGuild(ctx.db, guildId);
-  } finally {
-    resetting.delete(guildId);
+  } catch (err) {
+    consumed.delete(key); // nothing was reset: the buttons stay usable
+    throw err;
   }
   const done = t(lang, 'leveling.reset.done', { count: ids.length });
   // Reply first: the paced role sync can far outlast the 3 seconds Discord allows.
@@ -216,7 +221,7 @@ export async function handleResetButton(interaction, ctx) {
   await logLeveling(ctx, guild, lang, {
     action: 'reset all', actorId: userId, detail: t(lang, 'leveling.log.all', { count: ids.length }),
   });
-  // The rows are gone, so /leveling rewards sync would not reach these members.
+  // Removes the reward roles now; /leveling rewards sync can repair any that fail.
   if (!(await listRewards(ctx.db, guildId)).length) return;
   const totals = await syncMembers(ctx, guild, ids);
   const content = `${done}\n${t(lang, 'leveling.rewards.sync.done', { count: totals.members, ...totals })}`;

@@ -106,6 +106,31 @@ test('/leaderboard of an empty server replies with the empty state', async () =>
   assert.equal(reply.content, t('en', 'leveling.board.empty'));
 });
 
+test('/leaderboard leaves out members at 0 XP, also from the page total', async () => {
+  await enable();
+  for (let n = 1; n <= 10; n++) await setXp(db, G, `u${n}`, n * 10);
+  for (let n = 1; n <= 5; n++) await setXp(db, G, `zero${n}`, 0);
+  const e = (await run(board, { page: 99 })).embeds[0].toJSON();
+  assert.equal(e.footer.text, t('en', 'leveling.board.footer', { page: 1, pages: 1 }));
+  assert.equal(e.description.split('\n').length, 10);
+  assert.doesNotMatch(e.description, /zero/);
+});
+
+test('/leaderboard with only 0 XP rows shows the empty state', async () => {
+  await enable();
+  await setXp(db, G, 'u1', 0);
+  const reply = await run(board);
+  assert.equal(reply.content, t('en', 'leveling.board.empty'));
+});
+
+test('/rank of a member at 0 XP has no rank number', async () => {
+  await enable();
+  await setXp(db, G, 'other', 10);
+  await setXp(db, G, 'me', 0);
+  const e = (await run(rank)).embeds[0].toJSON();
+  assert.equal(e.fields.find((f) => f.name === t('en', 'leveling.rank.rank')).value, '-');
+});
+
 test('leaderboard replies never ping', async () => {
   await enable();
   await setXp(db, G, 'u1', 5);

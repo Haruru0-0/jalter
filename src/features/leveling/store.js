@@ -8,7 +8,7 @@ const COOLDOWN_COLUMNS = new Set(['last_text_at', 'last_reaction_at', 'last_voic
  */
 export async function addXp(db, guildId, userId, rawDelta) {
   const delta = Math.round(rawDelta);
-  // A concurrent reset can delete the row between the two statements: retry once, then give up.
+  // Should the row vanish between the two statements: retry once, then give up.
   for (let attempt = 0; attempt < 2; attempt++) {
     await db.query(
       `INSERT INTO leveling_members (guild_id, user_id) VALUES ($1, $2) ON CONFLICT DO NOTHING`,
@@ -47,15 +47,26 @@ export async function getMember(db, guildId, userId) {
   return rows[0] ? { xp: Number(rows[0].xp), rank: Number(rows[0].rank) } : null;
 }
 
+/** Members with XP, highest first: rows left at 0 (by a reset) are not ranked. */
 export async function topMembers(db, guildId, limit, offset = 0) {
   const { rows } = await db.query(
-    `SELECT user_id, xp FROM leveling_members WHERE guild_id = $1
+    `SELECT user_id, xp FROM leveling_members WHERE guild_id = $1 AND xp > 0
       ORDER BY xp DESC, user_id LIMIT $2 OFFSET $3`,
     [guildId, limit, offset],
   );
   return rows.map((r) => ({ userId: r.user_id, xp: Number(r.xp) }));
 }
 
+/** How many members `topMembers` can list. */
+export async function countRanked(db, guildId) {
+  const { rows } = await db.query(
+    'SELECT COUNT(*) AS n FROM leveling_members WHERE guild_id = $1 AND xp > 0',
+    [guildId],
+  );
+  return Number(rows[0].n);
+}
+
+/** Every member row, 0 XP included: the members a reward sync walks. */
 export async function countMembers(db, guildId) {
   const { rows } = await db.query(
     'SELECT COUNT(*) AS n FROM leveling_members WHERE guild_id = $1',
@@ -83,13 +94,17 @@ export async function membersPage(db, guildId, afterUserId, limit) {
   return rows.map((r) => ({ userId: r.user_id, xp: Number(r.xp) }));
 }
 
+// A reset keeps the rows: `/leveling rewards sync` walks them, so a failed role removal can be repaired.
 export async function resetMember(db, guildId, userId) {
-  await db.query('DELETE FROM leveling_members WHERE guild_id = $1 AND user_id = $2', [guildId, userId]);
+  await db.query('UPDATE leveling_members SET xp = 0 WHERE guild_id = $1 AND user_id = $2', [guildId, userId]);
 }
 
-/** Deletes every member row of the guild and returns their user ids (one statement, so none is missed). */
+/** Sets everyone to 0 XP and returns the user ids of the members who had XP. */
 export async function resetGuild(db, guildId) {
-  const { rows } = await db.query('DELETE FROM leveling_members WHERE guild_id = $1 RETURNING user_id', [guildId]);
+  const { rows } = await db.query(
+    'UPDATE leveling_members SET xp = 0 WHERE guild_id = $1 AND xp > 0 RETURNING user_id',
+    [guildId],
+  );
   return rows.map((r) => r.user_id);
 }
 

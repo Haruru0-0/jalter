@@ -5,7 +5,7 @@ import { ephemeral } from '../../core/replies.js';
 import { getFeature, setFeature } from '../../db/settings.js';
 import { t } from '../../i18n/index.js';
 import { CURVES, progress } from './curve.js';
-import { getMember, topMembers, countMembers } from './store.js';
+import { getMember, topMembers, countRanked } from './store.js';
 import { readConfig, checkConfig, RANGES } from './config.js';
 import {
   rewardsSubcommands, executeRewards, xpSubcommands, executeXp, resetSubcommand, executeReset, handleResetButton,
@@ -150,7 +150,7 @@ export function createRankCommand() {
         readConfig(ctx.db, interaction.guildId),
       ]);
       const xp = row?.xp ?? 0;
-      const embed = rankEmbed(lang, { user, ...progress(xp, cfg.curve), xp, rank: row?.rank ?? null });
+      const embed = rankEmbed(lang, { user, ...progress(xp, cfg.curve), xp, rank: xp > 0 ? row.rank : null });
       return interaction.reply({ embeds: [embed], allowedMentions: NO_PINGS });
     },
   };
@@ -163,7 +163,7 @@ export function createLeaderboardCommand() {
     async execute(interaction, ctx) {
       const lang = await guard(interaction, ctx, 'leveling', { requireManager: false });
       if (!lang) return;
-      const total = await countMembers(ctx.db, interaction.guildId);
+      const total = await countRanked(ctx.db, interaction.guildId);
       if (total === 0) {
         return interaction.reply({ content: t(lang, 'leveling.board.empty'), allowedMentions: NO_PINGS });
       }

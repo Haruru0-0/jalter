@@ -81,6 +81,7 @@
   "leveling.xp.given": "تم منح {amount} XP إلى {user}. المجموع الآن {xp} XP.",
   "leveling.xp.removed": "تم خصم {amount} XP من {user}. المجموع الآن {xp} XP.",
   "leveling.xp.set": "أصبح لدى {user} {xp} XP.",
+  "leveling.xp.bot": "البوتات ليس لديها XP.",
   "leveling.reset.member": "تمت إعادة XP الخاص بـ {user} إلى 0.",
   "leveling.reset.warning": "سيؤدي هذا إلى تصفير XP ومستوى جميع أعضاء هذا الخادم وإزالة أدوار المكافآت منهم. لا يمكن التراجع عن ذلك. أكّد خلال دقيقتين.",
   "leveling.reset.confirm": "تأكيد التصفير",

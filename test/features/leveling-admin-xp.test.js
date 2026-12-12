@@ -8,7 +8,7 @@ import { collectModules, routeInteraction } from '../../src/core/loader.js';
 import * as leveling from '../../src/features/leveling/index.js';
 import { createLevelingCommand } from '../../src/features/leveling/commands.js';
 import { logLeveling } from '../../src/features/leveling/log.js';
-import { syncMembers } from '../../src/features/leveling/rewards.js';
+import { syncMembers, syncAll } from '../../src/features/leveling/rewards.js';
 import { getMember, setXp, setReward, resetGuild } from '../../src/features/leveling/store.js';
 import { fakeDiscordMember, heldRoles } from '../helpers/discord-member.js';
 
@@ -58,7 +58,7 @@ async function world({ members = [], enabled = true } = {}) {
 }
 
 function base(w, { userId = 'admin', manage = true } = {}) {
-  const out = { replies: [], updates: [], edits: [] };
+  const out = { replies: [], updates: [], edits: [], deferred: 0 };
   const interaction = {
     guildId: G,
     guild: w.guild,
@@ -74,6 +74,7 @@ function base(w, { userId = 'admin', manage = true } = {}) {
     reply: async (p) => { out.replies.push(p); },
     update: async (p) => { out.updates.push(p); },
     editReply: async (p) => { out.edits.push(p); },
+    deferUpdate: async () => { out.deferred += 1; },
   };
   return { interaction, out };
 }
@@ -177,7 +178,7 @@ test('reset of one member returns them to level 0, replies first, syncs roles an
     onReply: () => { callsAtReply = w.members.u1.calls.length; },
   });
   assert.equal(callsAtReply, 0);
-  assert.equal(await xpOf('u1'), null);
+  assert.equal(await xpOf('u1'), 0);
   assert.equal(await xpOf('u2'), 900);
   assert.deepEqual(heldRoles(w.members.u1), ['other']);
   assert.deepEqual(heldRoles(w.members.u2), ['r5']);
@@ -242,9 +243,9 @@ test('Confirm resets this guild only, syncs the members who had XP and logs once
   await setXp(db, 'g2', 'u1', 700);
   const { ok } = await askReset(w);
   const out = await press(w, ok);
-  assert.equal(await xpOf('u1'), null);
-  assert.equal(await xpOf('u2'), null);
-  assert.equal(await xpOf('left'), null);
+  assert.equal(await xpOf('u1'), 0);
+  assert.equal(await xpOf('u2'), 0);
+  assert.equal(await xpOf('left'), 0);
   assert.equal((await getMember(db, 'g2', 'u1')).xp, 700);
   assert.deepEqual(heldRoles(w.members.u1), []);
   assert.deepEqual(heldRoles(w.members.u2), ['other']);
@@ -262,7 +263,7 @@ test('Confirm resets this guild only, syncs the members who had XP and logs once
   assert.equal(w.logs[0].fields.at(-1).value, '3 members reset');
 });
 
-test('resetGuild returns the ids it deleted; syncMembers paces between members', async () => {
+test('resetGuild returns the ids it reset; syncMembers paces between members', async () => {
   const w = await world({ members: [['u1', ['r5']], ['u2', ['r5']], ['u3', []]] });
   await setXp(db, G, 'u1', 1);
   await setXp(db, G, 'u2', 1);
@@ -325,4 +326,87 @@ test('the command declares xp and reset with their limits and stays within Disco
   };
   count(json);
   assert.ok(chars <= 8000, `command is ${chars} characters`);
+});
+
+for (const scope of ['member', 'everyone']) {
+  test(`a role removal that fails during a reset of ${scope} is repaired by rewards sync`, async () => {
+    const w = await world({ members: [['u1', ['r5']]] });
+    await setXp(db, G, 'u1', 900);
+    w.members.u1.failOn.add('delete');
+    const warn = console.warn;
+    console.warn = () => {};
+    try {
+      if (scope === 'member') await run(w, 'reset', { options: { member: { id: 'u1' } } });
+      else await press(w, (await askReset(w)).ok);
+    } finally { console.warn = warn; }
+    assert.deepEqual(heldRoles(w.members.u1), ['r5']);
+    w.members.u1.failOn.clear();
+    const totals = await syncAll(w.ctx, w.guild);
+    assert.equal(totals.removed, 1);
+    assert.deepEqual(heldRoles(w.members.u1), []);
+  });
+}
+
+test('a double Confirm resets and logs once', async () => {
+  const w = await world({ members: [['u1', ['r5']]] });
+  await setXp(db, G, 'u1', 900);
+  const { ok } = await askReset(w);
+  const both = await Promise.all([press(w, ok), press(w, ok)]);
+  assert.equal(w.logs.length, 1);
+  assert.equal(both[0].updates.length + both[1].updates.length, 1);
+  assert.equal(both[0].deferred + both[1].deferred, 1);
+  const late = await press(w, ok);
+  assert.equal(late.deferred, 1);
+  assert.deepEqual(late.updates, []);
+  assert.equal(w.logs.length, 1);
+});
+
+test('Confirm after Cancel changes nothing', async () => {
+  const w = await world({ members: [['u1', ['r5']]] });
+  await setXp(db, G, 'u1', 900);
+  const { ok, no } = await askReset(w);
+  await press(w, no);
+  const out = await press(w, ok);
+  assert.equal(out.deferred, 1);
+  assert.deepEqual(out.updates, []);
+  assert.equal(await xpOf('u1'), 900);
+  assert.deepEqual(heldRoles(w.members.u1), ['r5']);
+  assert.equal(w.logs.length, 0);
+});
+
+test('a Confirm whose reset failed can be pressed again', async () => {
+  const w = await world({ members: [['u1', ['r5']]] });
+  await setXp(db, G, 'u1', 900);
+  const { ok } = await askReset(w);
+  let failing = true;
+  w.ctx.db = {
+    query: (sql, params) => {
+      if (failing && sql.startsWith('UPDATE leveling_members SET xp = 0')) {
+        failing = false;
+        return Promise.reject(new Error('db down'));
+      }
+      return db.query(sql, params);
+    },
+  };
+  const error = console.error;
+  console.error = () => {};
+  let out;
+  try { out = await press(w, ok); } finally { console.error = error; }
+  assert.equal(out.replies[0].content, t('en', 'common.error'));
+  assert.equal(await xpOf('u1'), 900);
+  await press(w, ok);
+  assert.equal(await xpOf('u1'), 0);
+  assert.equal(w.logs.length, 1);
+});
+
+test('give, remove and set refuse a bot account', async () => {
+  const w = await world();
+  await setXp(db, G, 'bot', 100);
+  for (const sub of ['give', 'remove', 'set']) {
+    const out = await run(w, sub, { group: 'xp', options: { member: { id: 'bot', bot: true }, amount: 5 } });
+    assert.equal(out.replies[0].content, 'Bots do not have XP.', sub);
+    assert.equal(out.replies[0].flags, 64);
+  }
+  assert.equal(await xpOf('bot'), 100);
+  assert.equal(w.logs.length, 0);
 });

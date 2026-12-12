@@ -81,6 +81,7 @@
   "leveling.xp.given": "Gave {amount} XP to {user}. They now have {xp} XP.",
   "leveling.xp.removed": "Removed {amount} XP from {user}. They now have {xp} XP.",
   "leveling.xp.set": "{user} now has {xp} XP.",
+  "leveling.xp.bot": "Bots do not have XP.",
   "leveling.reset.member": "{user} was reset to 0 XP.",
   "leveling.reset.warning": "This will reset the XP and level of every member of this server and remove their reward roles. This cannot be undone. Confirm within 2 minutes.",
   "leveling.reset.confirm": "Confirm reset",

@@ -81,6 +81,7 @@
   "leveling.xp.given": "{amount} XP donnés à {user}. Total : {xp} XP.",
   "leveling.xp.removed": "{amount} XP retirés à {user}. Total : {xp} XP.",
   "leveling.xp.set": "{user} a maintenant {xp} XP.",
+  "leveling.xp.bot": "Les bots n’ont pas d’XP.",
   "leveling.reset.member": "L’XP de {user} a été remise à 0.",
   "leveling.reset.warning": "Cela remettra à zéro l’XP et le niveau de tous les membres de ce serveur et retirera leurs rôles de récompense. Cette action est irréversible. Confirmez dans les 2 minutes.",
   "leveling.reset.confirm": "Confirmer la remise à zéro",

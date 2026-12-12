@@ -4,7 +4,7 @@ import { testDb } from '../helpers/db.js';
 import { resetDb } from '../../src/db/index.js';
 import { setFeature } from '../../src/db/settings.js';
 import {
-  addXp, setXp, getMember, topMembers, countMembers, resetMember, resetGuild, claimCooldown,
+  addXp, setXp, getMember, topMembers, countMembers, countRanked, resetMember, resetGuild, claimCooldown,
 } from '../../src/features/leveling/store.js';
 import { awardXp } from '../../src/features/leveling/xp.js';
 import { levelFromXp } from '../../src/features/leveling/curve.js';
@@ -65,15 +65,21 @@ test('getMember rank, topMembers, countMembers', async () => {
   assert.deepEqual(top.map((m) => [m.userId, m.xp]), [['b', 200], ['c', 100]]);
 });
 
-test('resetMember and resetGuild', async () => {
+test('resetMember and resetGuild zero the XP and keep the rows', async () => {
   await setXp(db, G, 'a', 5);
   await setXp(db, G, 'b', 5);
+  await setXp(db, G, 'zero', 0);
   await setXp(db, 'g2', 'a', 5);
   await resetMember(db, G, 'a');
-  assert.equal(await getMember(db, G, 'a'), null);
-  assert.equal(await countMembers(db, G), 1);
-  await resetGuild(db, G);
-  assert.equal(await countMembers(db, G), 0);
+  assert.equal((await getMember(db, G, 'a')).xp, 0);
+  assert.equal(await countMembers(db, G), 3);
+  assert.equal(await countRanked(db, G), 1);
+  // Only the members who still had XP are reported.
+  assert.deepEqual(await resetGuild(db, G), ['b']);
+  assert.equal((await getMember(db, G, 'b')).xp, 0);
+  assert.equal(await countMembers(db, G), 3);
+  assert.equal(await countRanked(db, G), 0);
+  assert.deepEqual(await topMembers(db, G, 10), []);
   assert.equal((await getMember(db, 'g2', 'a')).xp, 5);
 });
 
