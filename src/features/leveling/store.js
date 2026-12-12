@@ -1,4 +1,4 @@
-// All SQL of the leveling feature's member table.
+// All SQL of the leveling feature's member and reward tables.
 const COOLDOWN_COLUMNS = new Set(['last_text_at', 'last_reaction_at', 'last_voice_at']);
 
 /**
@@ -87,4 +87,37 @@ export async function claimCooldown(db, guildId, userId, column, seconds, now = 
     [guildId, userId, now, seconds],
   );
   return rowCount > 0;
+}
+
+// Reward roles: one role per level in `leveling_rewards`.
+
+/** `[{ level, roleId }]` in ascending level order. */
+export async function listRewards(db, guildId) {
+  const { rows } = await db.query(
+    'SELECT level, role_id FROM leveling_rewards WHERE guild_id = $1 ORDER BY level',
+    [guildId],
+  );
+  return rows.map((r) => ({ level: r.level, roleId: r.role_id }));
+}
+
+/** Sets the role of a level, replacing the one it had. */
+export async function setReward(db, guildId, level, roleId) {
+  await db.query(
+    `INSERT INTO leveling_rewards (guild_id, level, role_id) VALUES ($1, $2, $3)
+     ON CONFLICT (guild_id, level) DO UPDATE SET role_id = EXCLUDED.role_id`,
+    [guildId, level, roleId],
+  );
+}
+
+/** False when the level had no reward. */
+export async function removeReward(db, guildId, level) {
+  const { rowCount } = await db.query(
+    'DELETE FROM leveling_rewards WHERE guild_id = $1 AND level = $2',
+    [guildId, level],
+  );
+  return rowCount > 0;
+}
+
+export async function removeRewardsForRole(db, guildId, roleId) {
+  await db.query('DELETE FROM leveling_rewards WHERE guild_id = $1 AND role_id = $2', [guildId, roleId]);
 }

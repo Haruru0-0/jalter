@@ -7,6 +7,7 @@ import { t } from '../../i18n/index.js';
 import { CURVES, progress } from './curve.js';
 import { getMember, topMembers, countMembers } from './store.js';
 import { readConfig, checkConfig, RANGES } from './config.js';
+import { rewardsSubcommands, executeRewards } from './commands-admin.js';
 
 // The option that carries each setting, and the config key it is saved under.
 const INTS = [
@@ -24,6 +25,7 @@ export function buildData() {
     .setName('leveling')
     .setDescription('Earn XP and levels by chatting');
   toggleSubcommands(data);
+  rewardsSubcommands(data);
   return data
     .addSubcommand((s) => s.setName('config').setDescription('Change the leveling settings')
       .addStringOption((o) => o.setName('curve').setDescription('How fast levels get harder')
@@ -88,6 +90,7 @@ export function createLevelingCommand() {
   return {
     data: buildData(),
     async execute(interaction, ctx) {
+      if (interaction.options.getSubcommandGroup?.(false) === 'rewards') return executeRewards(interaction, ctx);
       const sub = interaction.options.getSubcommand();
       if (sub === 'enable' || sub === 'disable') return handleToggle(interaction, ctx, 'leveling');
       if (sub === 'config') return executeConfig(interaction, ctx);
